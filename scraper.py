@@ -23,7 +23,7 @@ URL = "https://linxicon.com/game/practice"
 # quotes, score handles ints, floats, negatives, and exponent notation.
 PATTERN = re.compile(
     r'\{word:"(?P<word>(?:[^"\\]|\\.)*)",'
-    r'score:(?P<score>[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\}'
+    r"score:(?P<score>[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\}"
 )
 
 
@@ -53,22 +53,29 @@ def run_once(url: str):
     words = extract(fetch(url))
     if len(words) < 2:
         return None
-    return words[0]["word"], words[1]["word"], words[0]["score"]  # shared connection score
+    return (
+        words[0]["word"],
+        words[1]["word"],
+        words[0]["score"],
+    )  # shared connection score
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Multithreaded linxicon practice word-pair collector.")
-    ap.add_argument("-n", "--runs", type=int, default=10, help="total fetches (default 10)")
-    ap.add_argument("-w", "--workers", type=int, default=4, help="concurrent threads (default 4)")
+    ap = argparse.ArgumentParser(
+        description="Multithreaded linxicon practice word-pair collector."
+    )
+    ap.add_argument(
+        "-n", "--runs", type=int, default=10, help="total fetches (default 10)"
+    )
+    ap.add_argument(
+        "-w", "--workers", type=int, default=4, help="concurrent threads (default 4)"
+    )
     ap.add_argument("--json", action="store_true", help="write JSON instead of CSV")
     ap.add_argument("url", nargs="?", default=URL, help=f"page URL (default {URL})")
     args = ap.parse_args()
 
-    ext = "json" if args.json else "csv"
-    out = f"words_{datetime.now():%Y%m%d_%H%M%S}.{ext}"
-
     results = [None] * args.runs
-    done = 0
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as ex:
         futs = {ex.submit(run_once, args.url): i for i in range(args.runs)}
         for fut in concurrent.futures.as_completed(futs):
@@ -79,26 +86,38 @@ def main() -> None:
                 print(f"run {i + 1}/{args.runs}: failed: {e}", file=sys.stderr)
             else:
                 if results[i] is None:
-                    print(f"run {i + 1}/{args.runs}: expected 2 words, got fewer", file=sys.stderr)
+                    print(
+                        f"run {i + 1}/{args.runs}: expected 2 words, got fewer",
+                        file=sys.stderr,
+                    )
                 else:
                     w1, w2, score = results[i]
                     print(f"{i + 1}/{args.runs}  {w1} <-> {w2}  {score:.10g}")
-            done += 1
+    # Store successful results in SQLite
+    new_count = 0
+    updated_count = 0
 
-    rows = [r for r in results if r is not None]
+    for result in results:
+        if result is None:
+            continue
 
-    if args.json:
-        data = [{"word1": a, "word2": b, "score": s} for a, b, s in rows]
-        with open(out, "w") as f:
-            json.dump(data, f, indent=2)
-    else:
-        with open(out, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["word1", "word2", "score"])
-            w.writerows(rows)
+        w1, w2, score = result
 
-    print(f"\nstored {len(rows)}/{args.runs} pairs in {out}", file=sys.stderr)
+        is_new = add_relation(w1, w2, score)
 
+        if is_new:
+            new_count += 1
+        else:
+            updated_count += 1
+
+    db.commit()
+
+    print(
+        f"\ncompleted {new_count + updated_count}/{args.runs} runs",
+        file=sys.stderr
+    )
+    print(f"new relations:     {new_count}", file=sys.stderr)
+    print(f"updated relations: {updated_count}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()
