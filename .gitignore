@@ -224,3 +224,6 @@ __marimo__/
 
 # Testing area
 /playground
+
+# Datafiles
+/data
