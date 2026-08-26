@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Multithreaded version: fetch https://linxicon.com/game/practice concurrently
+"""fetch https://linxicon.com/game/practice concurrently
 and store each pair of words with their connection score.
 
 Each fetch returns a graph of two words sharing one similarity score:
     {word:"stuff",score:0.001479574100975161}
 Stored as rows: word1, word2, score
-Output file name includes the start date-time: words_YYYYMMDD_HHMMSS.csv
 """
 
 import argparse
 import concurrent.futures
-import csv
-import json
 import re
 import sys
 import urllib.request
-from datetime import datetime
+
+import word_database
 
 URL = "https://linxicon.com/game/practice"
 
@@ -70,7 +68,6 @@ def main() -> None:
     ap.add_argument(
         "-w", "--workers", type=int, default=4, help="concurrent threads (default 4)"
     )
-    ap.add_argument("--json", action="store_true", help="write JSON instead of CSV")
     ap.add_argument("url", nargs="?", default=URL, help=f"page URL (default {URL})")
     args = ap.parse_args()
 
@@ -95,29 +92,24 @@ def main() -> None:
                     print(f"{i + 1}/{args.runs}  {w1} <-> {w2}  {score:.10g}")
     # Store successful results in SQLite
     new_count = 0
-    updated_count = 0
+    existing_count = 0
 
-    for result in results:
-        if result is None:
-            continue
+    rows = [r for r in results if r is not None]
 
-        w1, w2, score = result
-
-        is_new = add_relation(w1, w2, score)
-
-        if is_new:
+    for w1, w2, score in rows:
+        if word_database.add_relation(w1, w2, score):
             new_count += 1
         else:
-            updated_count += 1
+            existing_count += 1
 
-    db.commit()
+    word_database.commit()
 
     print(
-        f"\ncompleted {new_count + updated_count}/{args.runs} runs",
+        f"\nstored {len(rows)}/{args.runs} pairs",
         file=sys.stderr
     )
-    print(f"new relations:     {new_count}", file=sys.stderr)
-    print(f"updated relations: {updated_count}", file=sys.stderr)
+    print(f"new:     {new_count}", file=sys.stderr)
+    print(f"existing: {existing_count}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()
